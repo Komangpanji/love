@@ -1,1 +1,211 @@
-helo
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Love Animation</title>
+  <style>
+    :root{
+      --bg1: #1a1b4b;
+      --bg2: #2d026d;
+    }
+    html,body{height:100%;margin:0}
+    body{
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      background: linear-gradient(135deg,var(--bg1),var(--bg2));
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      overflow:hidden;
+    }
+    canvas{display:block; width:100vw; height:100vh;}
+    .info{
+      position:fixed;
+      left:16px; top:16px;
+      color:rgba(255,255,255,0.9);
+      font-size:13px;
+      background:rgba(0,0,0,0.2);
+      padding:8px 10px;border-radius:8px;
+      backdrop-filter: blur(4px);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div class="info">Klik/ketik layar untuk memunculkan hati ekstra ❤️</div>
+
+<script>
+/*
+  Love animation (Canvas)
+  - Heart equation for shape (parametric)
+  - Big heartbeat + floating small hearts
+  - Click / keydown to spawn bursts
+*/
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', { alpha: true });
+
+function resize(){
+  canvas.width = innerWidth * devicePixelRatio;
+  canvas.height = innerHeight * devicePixelRatio;
+  canvas.style.width = innerWidth + 'px';
+  canvas.style.height = innerHeight + 'px';
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+}
+addEventListener('resize', resize, {passive:true});
+resize();
+
+// parametric heart function (returns [x,y] for t in [0,2PI])
+function heartPoint(t){
+  // classic heart curve (scaled)
+  const x = 16 * Math.pow(Math.sin(t),3);
+  const y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+  return [x, -y]; // invert y so heart points down
+}
+
+function drawHeartShape(ctx, cx, cy, size=1, fillStyle='red', alpha=1){
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(size, size);
+  ctx.beginPath();
+  const steps = 120;
+  for(let i=0;i<=steps;i++){
+    const t = (i/steps)*Math.PI*2;
+    const [x,y] = heartPoint(t);
+    if(i===0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.globalAlpha = alpha;
+  // soft radial fill
+  const g = ctx.createRadialGradient(0, -6, 2, 0, 0, 80);
+  g.addColorStop(0, 'rgba(255,200,217,0.98)');
+  g.addColorStop(0.25, 'rgba(255,115,156,0.96)');
+  g.addColorStop(0.6, 'rgba(189,16,91,0.92)');
+  g.addColorStop(1, 'rgba(120,8,70,0.85)');
+  ctx.fillStyle = g;
+  ctx.fill();
+  // subtle stroke
+  ctx.lineWidth = 0.6;
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.stroke();
+  ctx.restore();
+}
+
+// particle hearts (floating up & fading)
+class SmallHeart {
+  constructor(x,y,vx,vy,size,life,color){
+    this.x = x; this.y = y; this.vx = vx; this.vy = vy;
+    this.size = size; this.life = life; this.maxLife = life;
+    this.color = color;
+    this.rot = (Math.random()-0.5)*0.6;
+  }
+  update(dt){
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.vy -= 6 * dt * 0.02; // slight upward acceleration
+    this.rot += 0.01;
+    this.life -= dt;
+  }
+  draw(ctx){
+    const alpha = Math.max(0, this.life / this.maxLife);
+    drawHeartShape(ctx, this.x, this.y, this.size, this.color, alpha);
+  }
+}
+
+const smallHearts = [];
+function spawnSmallHearts(x,y,count=18){
+  for(let i=0;i<count;i++){
+    const angle = Math.random()*Math.PI - Math.PI/2;
+    const speed = 30 + Math.random()*80;
+    const vx = Math.cos(angle)*speed * (0.6 + Math.random()*0.8);
+    const vy = Math.sin(angle)*speed * (0.6 + Math.random()*0.8) - 40;
+    const size = 0.7 + Math.random()*1.2;
+    const life = 1.2 + Math.random()*1.4;
+    const colors = ['#ff6b9b','#ffb3c6','#ff477e','#ffd1e0','#ff9fb8'];
+    smallHearts.push(new SmallHeart(x, y, vx, vy, size, life, colors[Math.floor(Math.random()*colors.length)]));
+  }
+}
+
+// big heartbeat parameters
+let t0 = performance.now();
+let last = t0;
+let elapsed = 0;
+
+// center position
+function center(){ return { x: innerWidth/2, y: innerHeight/2 - 20 }; }
+
+// background stars / subtle glow
+function drawBackground(ctx, w, h){
+  // radial vignette
+  const g = ctx.createRadialGradient(w/2, h/2, Math.min(w,h)*0.1, w/2, h/2, Math.max(w,h));
+  g.addColorStop(0, 'rgba(255,255,255,0.02)');
+  g.addColorStop(1, 'rgba(0,0,0,0.5)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0,0,w,h);
+}
+
+// main loop
+function loop(ts){
+  const now = ts;
+  const dt = Math.min(0.04, (now - last) / 1000); // seconds
+  last = now;
+  elapsed = (now - t0) / 1000;
+
+  // clear
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // draw subtle overlay to smooth trails
+  ctx.fillStyle = 'rgba(0,0,0,0.15)';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  drawBackground(ctx, canvas.width / devicePixelRatio, canvas.height / devicePixelRatio);
+
+  // big heart pulsing scale
+  const beat = 0.5 * (1 + Math.sin(elapsed * 2.5)); // 0..1
+  const pulse = 1 + 0.12 * Math.pow(beat, 3); // eased pulse
+
+  const c = center();
+  // glow behind
+  ctx.save();
+  ctx.translate(c.x, c.y + 30);
+  const rg = ctx.createRadialGradient(0,0,10, 0,0,220);
+  rg.addColorStop(0, 'rgba(255,90,140,0.18)');
+  rg.addColorStop(0.4, 'rgba(189,16,91,0.08)');
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg;
+  ctx.beginPath();
+  ctx.ellipse(0,0, 180 * pulse, 120 * pulse, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+
+  // draw big heart
+  drawHeartShape(ctx, c.x, c.y, 9 * pulse, '#ff477e', 1.0);
+
+  // spawn a few drifting hearts slowly
+  if(Math.random() < 0.02) spawnSmallHearts(c.x + (Math.random()-0.5)*80, c.y - 40 + (Math.random()-0.5)*40, 6);
+
+  // update & draw small hearts
+  for(let i = smallHearts.length - 1; i >= 0; i--){
+    const p = smallHearts[i];
+    p.update(dt);
+    p.draw(ctx);
+    if(p.life <= 0 || p.y < -100 || p.x < -200 || p.x > innerWidth + 200) smallHearts.splice(i,1);
+  }
+
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// user interaction: click or key to spawn burst
+addEventListener('click', (e)=>{
+  spawnSmallHearts(e.clientX, e.clientY, 28);
+});
+addEventListener('keydown', (e)=>{
+  spawnSmallHearts(innerWidth/2 + (Math.random()-0.5)*120, innerHeight/2 + (Math.random()-0.5)*80, 30);
+});
+
+</script>
+</body>
+</html>
